@@ -2,7 +2,10 @@
 /**
  * Turns run.php results (JSON lines) into Markdown tables.
  *
- * Usage: php report.php results.jsonl > tables.md
+ * Usage: php report.php results.jsonl [second-pass.jsonl ...] > tables.md
+ *
+ * With more than one file, each cell is the lowest time of the passes: what else
+ * runs on a machine can only add time.
  *
  * @package Lang
  */
@@ -10,9 +13,14 @@
 // phpcs:disable -- Command-line tool, not loaded by WordPress.
 
 $rows = array();
-foreach ( file( $argv[1], FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES ) as $line ) {
-	$r = json_decode( $line, true );
-	$rows[ $r['posts'] ][ $r['cache'] ][ $r['case'] ][ $r['model'] ] = $r;
+foreach ( array_slice( $argv, 1 ) as $file ) {
+	foreach ( file( $file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES ) as $line ) {
+		$r    = json_decode( $line, true );
+		$best = $rows[ $r['posts'] ][ $r['cache'] ][ $r['case'] ][ $r['model'] ] ?? null;
+		if ( ! $best || $r['ms'] < $best['ms'] ) {
+			$rows[ $r['posts'] ][ $r['cache'] ][ $r['case'] ][ $r['model'] ] = $r;
+		}
+	}
 }
 
 $titles = array(

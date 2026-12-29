@@ -17,6 +17,9 @@
  *                       every run starts with an empty runtime cache, so reads
  *                       come from Redis (a later request on a warm site).
  *
+ * BENCH_CASES: only these read cases, separated by commas, or `writes` for only the write
+ *              cases and `load_long_posts`. Every case by default.
+ *
  * Every line written to BENCH_OUT is one measurement, as JSON.
  *
  * @package Lang
@@ -1599,7 +1602,7 @@ foreach ( $reads as $case => $fn ) {
 	bench_read( $case, $fn, $base, $runs, $cache );
 }
 
-if ( getenv( 'BENCH_CASES' ) ) {
+if ( getenv( 'BENCH_CASES' ) && 'writes' !== getenv( 'BENCH_CASES' ) ) {
 	return;
 }
 

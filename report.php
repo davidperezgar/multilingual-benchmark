@@ -29,6 +29,7 @@ $titles = array(
 	'hybrid'      => 'One post: meta + blocks',
 	'hybridindex' => 'One post: meta + blocks + index',
 	'qtrad'       => 'qTrad (one post)',
+	'multilingual' => 'One post: meta + block bindings + index',
 );
 // Only the models in the results.
 $run = array();
@@ -39,12 +40,18 @@ foreach ( $rows as $by_cache ) {
 		}
 	}
 }
+// Models without a title here, such as the ones of a branch, go last.
+foreach ( array_keys( array_diff_key( $run, $titles ) ) as $m ) {
+	$titles[ $m ] = $m;
+}
 $models = array_keys( array_intersect_key( $titles, $run ) );
 $order  = array( 'listing_all_languages', 'listing', 'listing_no_count', 'listing_default', 'listing_page_50', 'admin_list', 'category', 'category_meta', 'search', 'counts_by_language', 'translations_of_post', 'single_by_slug', 'load_long_posts', 'listing_with_switcher', 'render_page_full', 'render_page_partial', 'insert_post', 'create_translation', 'update_shared' );
 
 function by_order( array $cases ) {
 	global $order;
-	uksort( $cases, static fn( $a, $b ) => array_search( $a, $order, true ) <=> array_search( $b, $order, true ) );
+	// Cases that are not in the list go last.
+	$position = static fn( $case ) => in_array( $case, $order, true ) ? array_search( $case, $order, true ) : count( $order );
+	uksort( $cases, static fn( $a, $b ) => $position( $a ) <=> $position( $b ) );
 	return $cases;
 }
 

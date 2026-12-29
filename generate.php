@@ -540,19 +540,29 @@ while ( $id < $total ) {
 			$meta->add( array( $sid, '_qtrad_available_languages', '|' . implode( '|', array_map( 'qtrad_code', array_keys( $variants ) ) ) . '|' ) );
 		} elseif ( 'multilingual' === $model ) {
 			// What multilingual_create_translation() writes: the markup in the source
-			// language, with the text of the other languages in the block bindings.
+			// language, with the text of each block in the other languages in its bindings.
 			$values = array();
 			foreach ( $variants as $locale => $v ) {
 				if ( $locale !== $default ) {
-					$values[ $locale ] = preg_replace( '/^.*<p>|<\/p>.*$/', '', $v['body'] );
+					preg_match_all( '/<p>(.*?)<\/p>/s', $v['body'], $texts );
+					foreach ( $texts[1] as $n => $text ) {
+						$values[ $n ][ $locale ] = $text;
+					}
 					$meta->add( array( $sid, "_multilingual_{$locale}_post_title", $v['title'] ) );
 					$meta->add( array( $sid, "_multilingual_{$locale}_post_excerpt", '' ) );
 					$meta->add( array( $sid, "_multilingual_{$locale}_post_name", "post-{$v['id']}" ) );
 				}
 			}
 			if ( $values ) {
-				$binding = array( 'metadata' => array( 'bindings' => array( 'content' => array( 'source' => 'multilingual/translations', 'args' => array( 'values' => $values ) ) ) ) );
-				$content = str_replace( '<!-- wp:paragraph -->', '<!-- wp:paragraph ' . json_encode( $binding, JSON_UNESCAPED_SLASHES ) . ' -->', $content );
+				$n       = 0;
+				$content = preg_replace_callback(
+					'/<!-- wp:paragraph -->/',
+					static function () use ( $values, &$n ) {
+						$binding = array( 'metadata' => array( 'bindings' => array( 'content' => array( 'source' => 'multilingual/translations', 'args' => array( 'values' => $values[ $n++ ] ) ) ) ) );
+						return '<!-- wp:paragraph ' . json_encode( $binding, JSON_UNESCAPED_SLASHES ) . ' -->';
+					},
+					$content
+				);
 			}
 		} elseif ( 'wpglobus' === $model ) {
 			// The strings the plugin writes: {:xx}text{:} per language, the default

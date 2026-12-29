@@ -967,9 +967,9 @@ function bench_update_shared( $source ) {
  * text in every language; in `onepost` and the hybrid models those are containers
  * with variants. In `qtrad` the whole page is repeated for every language, whatever
  * $translated is. In `multilingual` the block has the text of the source, and the
- * other languages in its bindings. In `object` the translated content is one field, so the page is
- * the same as in one language; in `objectblocks` the translations of the blocks
- * are not in the page: see bench_block_values().
+ * other languages in its bindings. In `object` the translated content is one field,
+ * so the page is the same as in one language; in `objectblocks` the translations of
+ * the blocks are not in the page: see bench_block_values().
  */
 function bench_page_markup( $translated, array $locales ) {
 	$text = str_repeat( 'Lorem ipsum dolor sit amet consectetur adipiscing elit. ', 5 );
@@ -1742,6 +1742,12 @@ if ( $multilingual ) {
 
 	$bytes = 0;
 	foreach ( $load()->posts as $post ) {
+		if ( 'wpglobus' === $model ) {
+			// The plugin leaves one language in the post, but every language was read.
+			$raw                = bench_wpglobus_raw( $post->ID );
+			$post->post_title   = $raw->post_title;
+			$post->post_content = $raw->post_content;
+		}
 		$bytes += strlen( serialize( $post->to_array() ) ) + strlen( serialize( get_post_meta( $post->ID ) ) );
 		if ( bench_is_object() ) {
 			// The post has the translated fields in place of the original ones, but

@@ -50,6 +50,16 @@
  *             `{:en}Hello{:}{:es}Hola{:}`. No translated slugs: every language
  *             uses the core post_name, with the language as a URL prefix. The
  *             plugin is active.
+ *   object    One post, the source language in the core fields, and the
+ *             Translation Object Storage Tables plugin: the translated fields
+ *             are rows of a table, each with the digest of the original it was made
+ *             from. The index table of `jsonindex`, and a table with the digest
+ *             of every original field. The plugin is active.
+ *   objectblocks `object`, with the content translated block by block and not
+ *             as one field.
+ *
+ * --blocks is the number of paragraphs of a post (default 1) and --words the
+ * number of words of each (default 80).
  *
  * --posts counts language versions, so the one-post models (`onepost` and the
  * ones after it) have fewer rows in wp_posts.
@@ -59,7 +69,7 @@
  *
  * Writes to MySQL directly (mysqli): inserting 100,000 posts through
  * wp_insert_post() takes hours. The source database must be a fresh
- * WordPress install without Lang, Multilingual, qTrad or WPGlobus active; its tables, options and users are
+ * WordPress install without any of the plugins of the models active; its tables, options and users are
  * copied.
  *
  * @package Lang
@@ -67,7 +77,7 @@
 
 // phpcs:disable -- Command-line tool, not loaded by WordPress.
 
-$opts = getopt( '', array( 'host::', 'user::', 'pass::', 'source::', 'db:', 'posts:', 'languages:', 'model:', 'prefix::' ) );
+$opts = getopt( '', array( 'host::', 'user::', 'pass::', 'source::', 'db:', 'posts:', 'languages:', 'model:', 'prefix::', 'blocks::', 'words::' ) );
 
 $host      = $opts['host'] ?? '127.0.0.1';
 $user      = $opts['user'] ?? 'root';
@@ -78,14 +88,17 @@ $total     = (int) ( $opts['posts'] ?? 0 );
 $num_langs = (int) ( $opts['languages'] ?? 0 );
 $model     = $opts['model'] ?? '';
 $p         = $opts['prefix'] ?? 'wp_';
+$blocks    = max( 1, (int) ( $opts['blocks'] ?? 1 ) );
+$per_block = max( 1, (int) ( $opts['words'] ?? 80 ) );
 
-if ( ! $db || ! in_array( $model, array( 'mono', 'lang', 'taxonomy', 'table', 'postmeta', 'onepost', 'inline', 'langmeta', 'json', 'jsonindex', 'hybrid', 'hybridindex', 'qtrad', 'multilingual', 'wpglobus' ), true ) || $total < 1 || $num_langs < 2 ) {
-	fwrite( STDERR, "Usage: php generate.php --db=NAME --posts=N --languages=N --model=mono|lang|taxonomy|table|postmeta|onepost|inline|langmeta|json|jsonindex|hybrid|hybridindex|qtrad|multilingual|wpglobus\n" );
+if ( ! $db || ! in_array( $model, array( 'mono', 'lang', 'taxonomy', 'table', 'postmeta', 'onepost', 'inline', 'langmeta', 'json', 'jsonindex', 'hybrid', 'hybridindex', 'qtrad', 'multilingual', 'wpglobus', 'object', 'objectblocks' ), true ) || $total < 1 || $num_langs < 2 ) {
+	fwrite( STDERR, "Usage: php generate.php --db=NAME --posts=N --languages=N --model=mono|lang|taxonomy|table|postmeta|onepost|inline|langmeta|json|jsonindex|hybrid|hybridindex|qtrad|multilingual|wpglobus|object|objectblocks\n" );
 	exit( 1 );
 }
 
-$single_post = in_array( $model, array( 'onepost', 'inline', 'langmeta', 'json', 'jsonindex', 'hybrid', 'hybridindex', 'qtrad', 'multilingual', 'wpglobus' ), true );
-$has_index   = in_array( $model, array( 'jsonindex', 'hybridindex', 'multilingual' ), true );
+$single_post = in_array( $model, array( 'onepost', 'inline', 'langmeta', 'json', 'jsonindex', 'hybrid', 'hybridindex', 'qtrad', 'multilingual', 'wpglobus', 'object', 'objectblocks' ), true );
+$object      = in_array( $model, array( 'object', 'objectblocks' ), true );
+$has_index   = $object || in_array( $model, array( 'jsonindex', 'hybridindex', 'multilingual' ), true );
 $json        = in_array( $model, array( 'json', 'jsonindex' ), true );
 
 $all_locales = array( 'en_US', 'es_ES', 'fr_FR', 'de_DE', 'it_IT', 'pt_PT', 'nl_NL', 'ca', 'pl_PL', 'sv_SE' );
@@ -105,7 +118,18 @@ function q( $sql ) {
 
 function esc( $value ) {
 	global $m;
-	return "'" . $m->real_escape_string( (string) $value ) . "'";
+	return $value instanceof Digest ? "x'{$value->hex}'" : "'" . $m->real_escape_string( (string) $value ) . "'";
+}
+
+/**
+ * The digest of an original in the object models: 16 bytes of its SHA-256.
+ */
+class Digest {
+	public $hex;
+
+	public function __construct( $value ) {
+		$this->hex = substr( hash( 'sha256', $value ), 0, 32 );
+	}
 }
 
 /**
@@ -157,7 +181,7 @@ q( 'SET unique_checks = 0, foreign_key_checks = 0, autocommit = 0' );
 q( "DELETE FROM {$p}options WHERE option_name IN ('lang_languages', 'lang_db_version', 'WPLANG', 'active_plugins')" );
 q( "INSERT INTO {$p}options (option_name, option_value, autoload) VALUES ('WPLANG', " . esc( 'en_US' === $default ? '' : $default ) . ", 'on')" );
 q( "INSERT INTO {$p}options (option_name, option_value, autoload) VALUES ('lang_languages', " . esc( serialize( array_slice( $locales, 1 ) ) ) . ", 'on')" );
-q( "INSERT INTO {$p}options (option_name, option_value, autoload) VALUES ('active_plugins', " . esc( serialize( array( 'lang' => array( 'lang/lang.php' ), 'qtrad' => array( 'qtrad/qtrad.php' ), 'multilingual' => array( 'multilingual/multilingual.php' ), 'wpglobus' => array( 'wpglobus/wpglobus.php' ) )[ $model ] ?? array() ) ) . ", 'on')" );
+q( "INSERT INTO {$p}options (option_name, option_value, autoload) VALUES ('active_plugins', " . esc( serialize( array( 'lang' => array( 'lang/lang.php' ), 'qtrad' => array( 'qtrad/qtrad.php' ), 'multilingual' => array( 'multilingual/multilingual.php' ), 'wpglobus' => array( 'wpglobus/wpglobus.php' ), 'object' => array( 'translation-object-storage-tables/translation-object-storage-tables.php' ), 'objectblocks' => array( 'translation-object-storage-tables/translation-object-storage-tables.php' ) )[ $model ] ?? array() ) ) . ", 'on')" );
 
 // Language versions generated, which is not the number of rows in the one-post models.
 q( "INSERT INTO {$p}options (option_name, option_value, autoload) VALUES ('bench_posts', '$total', 'off')" );
@@ -195,6 +219,39 @@ if ( $has_index ) {
 			KEY slug_locale (slug(191), locale)
 		) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_520_ci"
 	);
+}
+
+if ( $object ) {
+	// The same tables as tost_install() in the plugin, next to the index table.
+	q(
+		"CREATE TABLE {$p}translatable_content (
+			resource_type varchar(64) NOT NULL,
+			resource_id bigint unsigned NOT NULL,
+			content_key varchar(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+			locale varchar(20) NOT NULL,
+			digest binary(16) NOT NULL,
+			updated_at datetime NOT NULL,
+			value longtext,
+			PRIMARY KEY (resource_type, resource_id, content_key)
+		) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_520_ci"
+	);
+	q(
+		"CREATE TABLE {$p}content_translations (
+			resource_type varchar(64) NOT NULL,
+			resource_id bigint unsigned NOT NULL,
+			locale varchar(20) NOT NULL,
+			content_key varchar(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+			value longtext NOT NULL,
+			digest binary(16) NOT NULL,
+			outdated tinyint(1) NOT NULL DEFAULT 0,
+			source varchar(20) NOT NULL DEFAULT 'manual',
+			updated_at datetime NOT NULL,
+			PRIMARY KEY (resource_type, resource_id, locale, content_key),
+			KEY outdated (outdated, locale),
+			KEY type_locale (resource_type, locale, resource_id)
+		) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_520_ci"
+	);
+	q( "INSERT INTO {$p}options (option_name, option_value, autoload) VALUES ('tost_db_version', '3', 'on')" );
 }
 
 /**
@@ -325,6 +382,9 @@ if ( $json ) {
 $posts = new Batch( "{$p}posts", $post_columns );
 $meta  = new Batch( "{$p}postmeta", array( 'post_id', 'meta_key', 'meta_value' ) );
 
+$originals    = $object ? new Batch( "{$p}translatable_content", array( 'resource_type', 'resource_id', 'content_key', 'locale', 'digest', 'updated_at' ) ) : null;
+$translations = $object ? new Batch( "{$p}content_translations", array( 'resource_type', 'resource_id', 'locale', 'content_key', 'value', 'digest', 'outdated', 'updated_at' ) ) : null;
+
 $index = $has_index ? new Batch( "{$p}post_locales", array( 'post_id', 'locale', 'post_type', 'post_status', 'post_date', 'slug' ) ) : null;
 
 $words   = explode( ' ', 'lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua enim ad minim veniam quis nostrud exercitation ullamco laboris nisi aliquip ex ea commodo consequat' );
@@ -375,7 +435,10 @@ while ( $id < $total ) {
 		$status = $roll <= 90 ? 'publish' : ( $roll <= 98 ? 'draft' : 'pending' );
 		$date   = gmdate( 'Y-m-d H:i:s', $ts + $k * 3600 );
 		$title  = ucfirst( implode( ' ', array_map( fn() => $words[ mt_rand( 0, count( $words ) - 1 ) ], range( 1, 6 ) ) ) ) . " $id";
-		$body   = '<!-- wp:paragraph --><p>' . implode( ' ', array_map( fn() => $words[ mt_rand( 0, count( $words ) - 1 ) ], range( 1, 80 ) ) ) . '</p><!-- /wp:paragraph -->';
+		$body   = '';
+		for ( $b = 0; $b < $blocks; $b++ ) {
+			$body .= '<!-- wp:paragraph --><p>' . implode( ' ', array_map( fn() => $words[ mt_rand( 0, count( $words ) - 1 ) ], range( 1, $per_block ) ) ) . '</p><!-- /wp:paragraph -->';
+		}
 		$views  = mt_rand( 0, 100000 );
 
 		if ( $single_post ) {
@@ -515,6 +578,41 @@ while ( $id < $total ) {
 			foreach ( $i18n as $values ) {
 				$extra[] = json_encode( (object) $values, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
 			}
+		} elseif ( $object ) {
+			// Translated by blocks: every paragraph has an ID, and its key is that ID.
+			$body = static function ( $v ) use ( $model ) {
+				$n = 0;
+				return 'objectblocks' === $model ? preg_replace_callback( '/<!-- wp:paragraph -->/', static function () use ( &$n ) { return '<!-- wp:paragraph {"metadata":{"tostId":"b' . ++$n . '"}} -->'; }, $v['body'] ) : $v['body'];
+			};
+			$fields = static function ( $v ) use ( $model, $body ) {
+				$fields = array(
+					'post_title' => $v['title'],
+					'post_name'  => "post-{$v['id']}",
+				);
+				if ( 'objectblocks' !== $model ) {
+					return $fields + array( 'post_content' => $v['body'] );
+				}
+				foreach ( array_filter( explode( '<!-- /wp:paragraph -->', $body( $v ) ) ) as $n => $block ) {
+					$fields[ 'block:b' . ( $n + 1 ) ] = $block . '<!-- /wp:paragraph -->';
+				}
+				return $fields;
+			};
+			$content  = $body( $source );
+			$original = $fields( $source );
+			foreach ( $original as $k => $value ) {
+				$originals->add( array( 'post', $sid, $k, $default, new Digest( $value ), $source['date'] ) );
+			}
+			foreach ( $variants as $locale => $v ) {
+				if ( $locale === $default ) {
+					continue;
+				}
+				// One translated field in ten was made from an older original.
+				$field = 0;
+				foreach ( $fields( $v ) as $k => $value ) {
+					$outdated = 0 === ( $v['id'] + $field++ ) % 10;
+					$translations->add( array( 'post', $sid, $locale, $k, $value, new Digest( ( $outdated ? 'old ' : '' ) . $original[ $k ] ), (int) $outdated, $v['date'] ) );
+				}
+			}
 		}
 
 		if ( $index ) {
@@ -541,11 +639,11 @@ foreach ( $tt_rows as $tid => $row ) {
 	$tt->add( $row );
 }
 
-foreach ( array_filter( array( $posts, $meta, $terms, $tt, $tr, $trans, $index ) ) as $batch ) {
+foreach ( array_filter( array( $posts, $meta, $terms, $tt, $tr, $trans, $index, $originals, $translations ) ) as $batch ) {
 	$batch->flush();
 }
 
 q( 'COMMIT' );
-q( "ANALYZE TABLE {$p}posts, {$p}postmeta, {$p}terms, {$p}term_taxonomy, {$p}term_relationships" . ( $trans ? ", {$p}translations" : '' ) . ( $index ? ", {$p}post_locales" : '' ) );
+q( "ANALYZE TABLE {$p}posts, {$p}postmeta, {$p}terms, {$p}term_taxonomy, {$p}term_relationships" . ( $trans ? ", {$p}translations" : '' ) . ( $index ? ", {$p}post_locales" : '' ) . ( $object ? ", {$p}translatable_content, {$p}content_translations" : '' ) );
 
 printf( "%s: %d posts, %d translation groups, %d languages, model %s (%.1fs)\n", $db, $id, $groups, $num_langs, $model, microtime( true ) - $start );

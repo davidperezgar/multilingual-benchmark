@@ -3,6 +3,7 @@
 # persistent object cache. See README.md.
 #
 # Usage: run.sh /path/to/wordpress /path/to/object-cache.php results.jsonl [db-prefix]
+# DB_HOST is the MySQL host (default 127.0.0.1).
 set -euo pipefail
 
 WP_ROOT=$1
@@ -13,16 +14,17 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 WP=${WP:-wp}
 
 # `_` is a wildcard in LIKE, so the prefix is matched in the shell.
-DBS=$(mysql -h127.0.0.1 -uroot -proot -N -e "SHOW DATABASES" | grep "^${PREFIX}")
+DBS=$(mysql -h"${DB_HOST:-127.0.0.1}" -uroot -proot -N -e "SHOW DATABASES" | grep "^${PREFIX}")
 
 for db in $DBS; do
 	model=${db##*_}
 	case $model in
-		lang) skip=--skip-plugins=qtrad,multilingual,wpglobus ;;
-		qtrad) skip=--skip-plugins=lang,multilingual,wpglobus ;;
-		multilingual) skip=--skip-plugins=lang,qtrad,wpglobus ;;
-		wpglobus) skip=--skip-plugins=lang,qtrad,multilingual ;;
-		*) skip=--skip-plugins=lang,qtrad,multilingual,wpglobus ;;
+		lang) skip=--skip-plugins=qtrad,multilingual,wpglobus,translation-object-storage-tables ;;
+		qtrad) skip=--skip-plugins=lang,multilingual,wpglobus,translation-object-storage-tables ;;
+		multilingual) skip=--skip-plugins=lang,qtrad,wpglobus,translation-object-storage-tables ;;
+		wpglobus) skip=--skip-plugins=lang,qtrad,multilingual,translation-object-storage-tables ;;
+		object|objectblocks) skip=--skip-plugins=lang,qtrad,multilingual,wpglobus ;;
+		*) skip=--skip-plugins=lang,qtrad,multilingual,wpglobus,translation-object-storage-tables ;;
 	esac
 	for cache in none redis; do
 		if [ "$cache" = redis ]; then

@@ -7,9 +7,10 @@
  *     wp eval-file run.php
  *
  * BENCH_MODEL: mono | lang | taxonomy | table | postmeta | onepost | inline | langmeta | json |
- *              jsonindex | hybrid | hybridindex | qtrad | multilingual (see generate.php). Lang must be
- *              active for `lang` only, qTrad for `qtrad` only, and Multilingual for
- *              `multilingual` only.
+ *              jsonindex | hybrid | hybridindex | qtrad | multilingual | wpglobus | object |
+ *              objectblocks (see generate.php). Lang must be active for `lang` only, qTrad for
+ *              `qtrad` only, Multilingual for `multilingual` only, WPGlobus for `wpglobus`
+ *              only, and Translation Object Storage Tables for `object` and `objectblocks` only.
  * BENCH_CACHE: none  -> no persistent object cache; the object cache is
  *                       flushed before every run (a cold request).
  *              redis -> Redis drop-in installed; the cache is primed once and
@@ -54,6 +55,12 @@ if ( 'qtrad' === $model && function_exists( 'qtrad_slug_index_build' ) && ! qtra
 	}
 	$wpdb->query( "ANALYZE TABLE {$wpdb->prefix}qtrad_slugs" );
 }
+if ( ( 'wpglobus' === $model ) !== class_exists( 'WPGlobus' ) ) {
+	WP_CLI::error( 'WPGlobus must be active for the wpglobus model only.' );
+}
+if ( bench_is_object() !== function_exists( 'tost_register_translations' ) ) {
+	WP_CLI::error( 'Translation Object Storage Tables must be active for the object models only.' );
+}
 if ( 'qtrad' === $model && function_exists( 'qtrad_language_index_ready' ) && ! qtrad_language_index_ready() ) {
 	// Since 1.14.5 the plugin indexes missing translations in a WP-Cron event,
 	// which does not run here. Built once per database, before anything is measured.
@@ -79,6 +86,14 @@ $n_posts   = (int) get_option( 'bench_posts' );
 // Taxonomy and custom-table models. Each is written the way a careful plugin
 // would: batch loading in loops, object cache where it is cheap to add.
 // ---------------------------------------------------------------------------
+
+/**
+ * The models of the Translation Object Storage Tables plugin, which is called as any
+ * plugin or theme would call it.
+ */
+function bench_is_object() {
+	return in_array( getenv( 'BENCH_MODEL' ), array( 'object', 'objectblocks' ), true );
+}
 
 /**
  * Models with the languages of the content as variants inside its blocks.
@@ -136,6 +151,17 @@ $GLOBALS['bench_current_locale'] = $locale;
 if ( 'multilingual' === $model ) {
 	// The language of the request, which the plugin reads from the URL.
 	multilingual_switch_language( $locale );
+}
+
+if ( bench_is_object() ) {
+	// The language of the request: blocks are rendered in it.
+	tost_switch_language( $locale );
+}
+if ( 'objectblocks' === $model ) {
+	// Every post is translated block by block, not as one content field.
+	add_filter( 'tost_content_mode', static fn() => 'blocks' );
+	// The translated blocks of the page that the render cases build.
+	add_filter( 'tost_block_translations', static fn( $values ) => $values + ( $GLOBALS['bench_block_values'] ?? array() ) );
 }
 
 if ( 'table' === $model ) {
@@ -312,6 +338,9 @@ function bench_texts( $post, $locale ) {
 		case 'qtrad':
 			$code = bench_qtrad_code( $locale );
 			return array( qtrad_use_language( $post->post_title, $code ), qtrad_use_language( $post->post_content, $code ) );
+		case 'wpglobus':
+			$code = bench_wpglobus_code( $locale );
+			return array( bench_wpglobus_text( $post->post_title, $code ), bench_wpglobus_text( $post->post_content, $code ) );
 	}
 	return array( $post->post_title, $post->post_content );
 }
@@ -361,12 +390,98 @@ function bench_qtrad_code( $locale ) {
 }
 
 /**
+ * WPGlobus language code of a locale: es_ES is es.
+ */
+function bench_wpglobus_code( $locale ) {
+	return substr( $locale, 0, 2 );
+}
+
+/**
+ * Locale of a WPGlobus language code.
+ */
+function bench_wpglobus_locale( $code ) {
+	foreach ( $GLOBALS['languages'] as $l ) {
+		if ( bench_wpglobus_code( $l ) === $code ) {
+			return $l;
+		}
+	}
+	return $code;
+}
+
+/**
+ * WPGlobus: splits a {:xx}text{:} field into code => text.
+ */
+function bench_wpglobus_split( $text ) {
+	$texts = array();
+	if ( preg_match_all( '/\{:([a-z]{2})\}(.*?)\{:\}/s', (string) $text, $m, PREG_SET_ORDER ) ) {
+		foreach ( $m as $part ) {
+			$texts[ $part[1] ] = $part[2];
+		}
+	}
+	return $texts;
+}
+
+function bench_wpglobus_join( array $texts ) {
+	$out = '';
+	foreach ( $texts as $code => $text ) {
+		$out .= "{:$code}$text{:}";
+	}
+	return $out;
+}
+
+/**
+ * WPGlobus: the raw title and content of a post (every language), from the
+ * database. The cached post object holds the text of the current language: the
+ * plugin rewrites it in place. The plugin also reads the raw row when it saves.
+ */
+function bench_wpglobus_raw( $post_id ) {
+	global $wpdb;
+	return $wpdb->get_row( $wpdb->prepare( "SELECT post_title, post_content FROM {$wpdb->posts} WHERE ID = %d", $post_id ) );
+}
+
+/**
+ * WPGlobus: the language of the request, as the /xx/ URL prefix sets it.
+ */
+function bench_wpglobus_set_language( $code ) {
+	WPGlobus::Config()->language = $code;
+}
+
+/**
+ * WPGlobus: one language of a field, with the plugin's own parser; the default
+ * language when there is no text in that language.
+ */
+function bench_wpglobus_text( $text, $code ) {
+	return WPGlobus_Core::text_filter( $text, $code, WPGlobus::RETURN_IN_DEFAULT_LANGUAGE, bench_wpglobus_code( $GLOBALS['languages'][0] ) );
+}
+
+/**
+ * Translations of a post, to choose the test posts (outside the measured code).
+ * WPGlobus lists every enabled language for every post (see bench_translations()),
+ * so the languages the post really has text in are read from its markers.
+ */
+function bench_translations_data( $post_id ) {
+	if ( 'wpglobus' !== getenv( 'BENCH_MODEL' ) ) {
+		return bench_translations( $post_id );
+	}
+	$raw = bench_wpglobus_raw( $post_id );
+	return array_fill_keys( array_map( 'bench_wpglobus_locale', array_keys( bench_wpglobus_split( $raw ? $raw->post_title : '' ) ) ), (int) $post_id );
+}
+
+/**
  * Args of a listing in every language. qTrad filters every front-end listing by
  * the current language when untranslated posts are hidden; this query var, which
- * the plugin uses itself, leaves the query alone.
+ * the plugin uses itself, leaves the query alone. WPGlobus translates the posts
+ * of the main query only: a front-end listing is the main query, and this query
+ * var, which the plugin reads itself, does the same for any query.
  */
 function bench_all_args( array $args ) {
-	return 'qtrad' === getenv( 'BENCH_MODEL' ) ? $args + array( 'qtrad_language_probe' => 'all' ) : $args;
+	switch ( getenv( 'BENCH_MODEL' ) ) {
+		case 'qtrad':
+			return $args + array( 'qtrad_language_probe' => 'all' );
+		case 'wpglobus':
+			return $args + array( 'wpglobus_force_filter__the_posts' => true );
+	}
+	return $args;
 }
 
 /**
@@ -376,6 +491,8 @@ function bench_lang_args( array $args, $locale ) {
 	switch ( getenv( 'BENCH_MODEL' ) ) {
 		case 'lang':
 		case 'multilingual':
+		case 'object':
+		case 'objectblocks':
 			$args['lang'] = $locale;
 			break;
 		case 'postmeta':
@@ -406,6 +523,15 @@ function bench_lang_args( array $args, $locale ) {
 		case 'qtrad':
 			// The plugin filters by the language of the request.
 			qtrad_set_language( bench_qtrad_code( $locale ) );
+			break;
+		case 'wpglobus':
+			// No filter: every post is listed, in the language of the request where it
+			// has text, else in the default language.
+			bench_wpglobus_set_language( bench_wpglobus_code( $locale ) );
+			if ( ! is_array( $args['post_status'] ?? '' ) ) {
+				// Front-end listings are main queries (admin_list passes an array of statuses).
+				$args['wpglobus_force_filter__the_posts'] = true;
+			}
 			break;
 	}
 	return $args;
@@ -439,6 +565,11 @@ function bench_slug_args( $slug, $locale ) {
 			$args['bench_locale'] = $locale;
 			$args['bench_slug']   = $slug;
 			return $args;
+		case 'object':
+		case 'objectblocks':
+			// The plugin reads `name` as the slug in the language of the query.
+			$args['lang'] = $locale;
+			break;
 		case 'qtrad':
 			// The plugin's own lookup, as on a page view: it maps the translated slug to
 			// the post, and WordPress then loads the post by its stored slug.
@@ -456,6 +587,9 @@ function bench_slug_args( $slug, $locale ) {
 			}
 			$args['name'] = $post->post_name;
 			return $args;
+		case 'wpglobus':
+			// No translated slugs: /xx/ + the core post_name, found by name below.
+			break;
 	}
 	$args['name'] = $slug;
 	return $args;
@@ -483,9 +617,13 @@ function bench_post_language( $post_id ) {
 		case 'hybrid':
 		case 'hybridindex':
 		case 'qtrad':
+		case 'wpglobus':
 			return 'en_US'; // The source language of every post in the data set.
 		case 'table':
 			return bench_table_rows( array( $post_id ) )[ $post_id ]['locale'] ?? '';
+		case 'object':
+		case 'objectblocks':
+			return tost_get_post_language( $post_id );
 	}
 	return '';
 }
@@ -625,6 +763,17 @@ function bench_translations( $post_id ) {
 			$slugs = json_decode( (string) get_post( $post_id )->post_name_i18n, true ) ?: array();
 			return array( $GLOBALS['languages'][0] => (int) $post_id ) + array_fill_keys( array_keys( $slugs ), (int) $post_id );
 
+		case 'wpglobus':
+			// What the language switcher and hreflang of the plugin list: every enabled
+			// language, untranslated ones in the default language. A link is /xx/ + the
+			// core post_name, so nothing is read.
+			return array_fill_keys( $GLOBALS['languages'], (int) $post_id );
+
+		case 'object':
+		case 'objectblocks':
+			// The row of each locale in the index has the slug in that language.
+			return array_fill_keys( array_keys( tost_get_post_locales( $post_id ) ), (int) $post_id );
+
 		case 'taxonomy':
 		case 'postmeta':
 			$terms = get_the_terms( $post_id, 'wp_translation_group' );
@@ -660,6 +809,8 @@ function bench_listing_translations( array $posts ) {
 	} elseif ( 'table' === getenv( 'BENCH_MODEL' ) ) {
 		$rows = bench_table_rows( $ids );
 		_prime_post_caches( array_merge( ...array_map( static fn( $r ) => array_values( $r['translations'] ), array_values( $rows ) ) ), false, false );
+	} elseif ( bench_is_object() ) {
+		tost_get_locales( $ids );
 	}
 	// The lang model primes the translations on `the_posts` already, and in
 	// the one-post models they are the row, terms and meta that WP_Query loads.
@@ -683,10 +834,15 @@ function bench_counts() {
 		case 'multilingual':
 			return multilingual_count_posts( 'post' );
 		case 'mono':
+		case 'wpglobus':
+			// WPGlobus does not count posts per language: the core counts.
 			return wp_count_posts( 'post' );
 		case 'qtrad':
 			// The dashboard box: published posts missing each language.
 			return qtrad_overview_counts( 'post' );
+		case 'object':
+		case 'objectblocks':
+			return tost_count_posts( 'post' );
 	}
 
 	$key    = 'counts:' . wp_cache_get_last_changed( 'posts' ) . ':' . wp_cache_get_last_changed( 'terms' );
@@ -778,6 +934,11 @@ function bench_update_shared( $source ) {
 				}
 				$content = qtrad_join_content( $texts, 'comment', array_keys( $texts ) );
 				break;
+			case 'wpglobus':
+				// One post, the image added to the content of every language. The cached
+				// post holds one language; the raw row has them all.
+				$content = bench_wpglobus_join( array_map( static fn( $text ) => $text . $image, bench_wpglobus_split( bench_wpglobus_raw( $id )->post_content ) ) );
+				break;
 		}
 		$result  = wp_update_post( wp_slash( array( 'ID' => $id, 'post_content' => $content ) ), true );
 		if ( is_wp_error( $result ) ) {
@@ -785,6 +946,17 @@ function bench_update_shared( $source ) {
 		}
 		if ( 'onepost' === getenv( 'BENCH_MODEL' ) ) {
 			bench_onepost_index( $id, parse_blocks( $content ) );
+		}
+		if ( 'object' === getenv( 'BENCH_MODEL' ) ) {
+			// The update marked the content of every translation as outdated. Each
+			// gets the image, and is current again. In `objectblocks` the image is a
+			// new block, shown in every language.
+			foreach ( tost_get_post_translations( $id ) as $locale => $fields ) {
+				$result = tost_update_translation( $id, $locale, array( 'post_content' => $fields['post_content'] . $image ) );
+				if ( is_wp_error( $result ) ) {
+					return $result;
+				}
+			}
 		}
 	}
 	return $ids[0];
@@ -795,13 +967,20 @@ function bench_update_shared( $source ) {
  * text in every language; in `onepost` and the hybrid models those are containers
  * with variants. In `qtrad` the whole page is repeated for every language, whatever
  * $translated is. In `multilingual` the block has the text of the source, and the
- * other languages in its bindings.
+ * other languages in its bindings. In `object` the translated content is one field,
+ * so the page is the same as in one language; in `objectblocks` the translations of
+ * the blocks are not in the page: see bench_block_values().
  */
 function bench_page_markup( $translated, array $locales ) {
 	$text = str_repeat( 'Lorem ipsum dolor sit amet consectetur adipiscing elit. ', 5 );
 	$out  = '';
 	for ( $i = 0; $i < 40; $i++ ) {
-		if ( $i % 4 === 3 ) {
+		if ( 'objectblocks' === getenv( 'BENCH_MODEL' ) ) {
+			// Every block has the ID its translations are stored under.
+			$out .= $i % 4 === 3
+				? '<!-- wp:image {"metadata":{"tostId":"b' . $i . '"}} --><figure class="wp-block-image"><img src="http://localhost/' . $i . '.jpg" alt=""/></figure><!-- /wp:image -->'
+				: '<!-- wp:paragraph {"metadata":{"tostId":"b' . $i . '"}} --><p>' . $text . '</p><!-- /wp:paragraph -->';
+		} elseif ( $i % 4 === 3 ) {
 			$out .= '<!-- wp:image --><figure class="wp-block-image"><img src="http://localhost/' . $i . '.jpg" alt=""/></figure><!-- /wp:image -->';
 		} elseif ( bench_has_variants() && $translated-- > 0 ) {
 			$out .= '<!-- wp:bench/variants {"source":"en_US"} -->';
@@ -822,7 +1001,27 @@ function bench_page_markup( $translated, array $locales ) {
 	if ( 'qtrad' === getenv( 'BENCH_MODEL' ) ) {
 		return qtrad_join( array_fill_keys( array_map( 'bench_qtrad_code', $locales ), $out ), 'comment', null, true );
 	}
+	if ( 'wpglobus' === getenv( 'BENCH_MODEL' ) ) {
+		// The whole page repeated for every language, as the {:xx} format stores it.
+		return bench_wpglobus_join( array_fill_keys( array_map( 'bench_wpglobus_code', $locales ), $out ) );
+	}
 	return $out;
+}
+
+/**
+ * `objectblocks`: the translations of the first $translated text blocks of the
+ * page of bench_page_markup(), as the plugin loads them for a post.
+ */
+function bench_block_values( $translated ) {
+	$text   = str_repeat( 'Lorem ipsum dolor sit amet consectetur adipiscing elit. ', 5 );
+	$values = array();
+	for ( $i = 0; $i < 40 && $translated > 0; $i++ ) {
+		if ( $i % 4 !== 3 ) {
+			$values[ "block:b$i" ] = '<!-- wp:paragraph {"metadata":{"tostId":"b' . $i . '"}} --><p>' . $text . '</p><!-- /wp:paragraph -->';
+			--$translated;
+		}
+	}
+	return $values;
 }
 
 /**
@@ -884,6 +1083,17 @@ function bench_insert( $locale, $content = 'Benchmark content' ) {
 		case 'qtrad':
 			$postarr['qtrad_language'] = bench_qtrad_code( $locale );
 			return wp_insert_post( $postarr );
+		case 'wpglobus':
+			$code                    = bench_wpglobus_code( $locale );
+			$postarr['post_title']   = bench_wpglobus_join( array( $code => $postarr['post_title'] ) );
+			$postarr['post_content'] = bench_wpglobus_join( array( $code => $content ) );
+			$postarr['post_name']    = 'benchmark';
+			return wp_insert_post( $postarr );
+		case 'object':
+		case 'objectblocks':
+			// The plugin stores a new post in the language of the request.
+			tost_switch_language( $locale );
+			return wp_insert_post( $postarr );
 		case 'taxonomy':
 			$id = wp_insert_post( $postarr );
 			wp_set_object_terms( $id, strtolower( $locale ), 'wp_language' );
@@ -921,12 +1131,51 @@ function bench_create_translation( $source, $locale ) {
 		return is_wp_error( $result ) ? $result : (int) $source;
 	}
 
+	if ( 'wpglobus' === getenv( 'BENCH_MODEL' ) ) {
+		// The new language is a copy of the source text, added to every field, as
+		// the editor saves it. The raw row is read first, as the plugin does on save.
+		$code  = bench_wpglobus_code( $locale );
+		$raw   = bench_wpglobus_raw( $source );
+		$texts = array(
+			'post_title'   => bench_wpglobus_split( $raw->post_title ),
+			'post_content' => bench_wpglobus_split( $raw->post_content ),
+		);
+		if ( isset( $texts['post_title'][ $code ] ) ) {
+			return new WP_Error( 'exists' );
+		}
+		$update = array( 'ID' => (int) $source );
+		foreach ( $texts as $field => $by_code ) {
+			$by_code[ $code ] = reset( $by_code );
+			$update[ $field ] = wp_slash( bench_wpglobus_join( $by_code ) );
+		}
+		return wp_update_post( $update, true );
+	}
+
 	$translations = bench_translations( $source );
 	if ( isset( $translations[ $locale ] ) ) {
 		return new WP_Error( 'exists' );
 	}
 
 	$src = get_post( $source );
+
+	if ( bench_is_object() ) {
+		// No new post and no update of the post: a copy of the title and of the
+		// text, as rows. Images are not copied: a block without a translation is
+		// shown as it is.
+		$data = array( 'post_title' => $src->post_title );
+		foreach ( tost_get_translatable_content( 'post', $src->ID ) as $key => $field ) {
+			if ( 'post_content' === $key || ( 0 === strpos( $key, 'block:' ) && 0 !== strpos( $field['value'], '<!-- wp:image' ) ) ) {
+				$data[ $key ] = $field['value'];
+			}
+		}
+		$result = tost_create_translation( $src, $locale, $data );
+		if ( is_wp_error( $result ) || ! empty( $GLOBALS['bench_no_save'] ) ) {
+			return is_wp_error( $result ) ? $result : $src->ID;
+		}
+		// The plugin does not save the post. Hooks, modified date and caches, as
+		// in the other models.
+		return wp_update_post( array( 'ID' => $src->ID ), true );
+	}
 
 	if ( bench_has_variants() ) {
 		// Every container gets a copy of its source variant, in the new language.
@@ -982,6 +1231,9 @@ function bench_create_translation( $source, $locale ) {
 				$locale
 			);
 			bench_index_write( $src, $locale, $slug );
+		}
+		if ( ! empty( $GLOBALS['bench_no_save'] ) && array( 'ID' ) === array_keys( $update ) ) {
+			return $src->ID;
 		}
 		// Hooks, modified date and caches, as any other edit.
 		return wp_update_post( $update, true );
@@ -1057,12 +1309,17 @@ $listing = array(
 
 $multilingual = 'mono' !== $model;
 
+if ( 'wpglobus' === $model ) {
+	// The request is in $locale, as a /xx/ URL prefix makes it.
+	bench_wpglobus_set_language( bench_wpglobus_code( $locale ) );
+}
+
 // A post with at least 3 translations, in the middle of the table. The
 // content is the same in every model, so it is the same post.
 $group_post = 0;
 if ( $multilingual ) {
 	foreach ( $wpdb->get_col( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_type = 'post' AND ID >= %d ORDER BY ID LIMIT 50", $n_posts / 2 ) ) as $id ) {
-		if ( count( bench_translations( $id ) ) >= 3 ) {
+		if ( count( bench_translations_data( $id ) ) >= 3 ) {
 			$group_post = (int) $id;
 			break;
 		}
@@ -1077,7 +1334,7 @@ if ( $multilingual ) {
 		if ( bench_post_language( $row->ID ) !== $default ) {
 			continue;
 		}
-		foreach ( bench_translations( $row->ID ) as $l => $id ) {
+		foreach ( bench_translations_data( $row->ID ) as $l => $id ) {
 			if ( $l !== $default && 'publish' === get_post_status( $id ) ) {
 				$slugs       = isset( get_post( $id )->post_name_i18n ) ? json_decode( get_post( $id )->post_name_i18n, true ) : array();
 				$slug        = $slugs[ $l ] ?? ( get_post_meta( $id, "_slug_$l", true ) ?: get_post( $id )->post_name );
@@ -1086,6 +1343,9 @@ if ( $multilingual ) {
 				}
 				if ( 'multilingual' === $model ) {
 					$slug = multilingual_get_post_translation( $id, $l )['slug'];
+				}
+				if ( bench_is_object() ) {
+					$slug = tost_get_post_locales( $id )[ $l ];
 				}
 				$slug_locale = $l;
 				break 2;
@@ -1135,9 +1395,13 @@ $reads = array(
 // built once, outside of the measured code.
 foreach ( array( 'render_page_full' => 30, 'render_page_partial' => 6 ) as $case => $translated ) {
 	$markup         = bench_page_markup( $translated, $languages );
-	$reads[ $case ] = 'qtrad' === $model
-		? static fn() => do_blocks( qtrad_use_language( $markup, bench_qtrad_code( $locale ) ) )
-		: static fn() => do_blocks( $markup );
+	if ( 'qtrad' === $model ) {
+		$reads[ $case ] = static fn() => do_blocks( qtrad_use_language( $markup, bench_qtrad_code( $locale ) ) );
+	} elseif ( 'wpglobus' === $model ) {
+		$reads[ $case ] = static fn() => do_blocks( bench_wpglobus_text( $markup, bench_wpglobus_code( $locale ) ) );
+	} else {
+		$reads[ $case ] = static fn() => do_blocks( $markup );
+	}
 	if ( 'multilingual' === $model ) {
 		// The plugin looks at the post of each block to know its language, so the
 		// page is rendered as the content of a post. As in any request, the post is
@@ -1161,6 +1425,15 @@ foreach ( array( 'render_page_full' => 30, 'render_page_partial' => 6 ) as $case
 		};
 		$GLOBALS['bench_pages'][ $case ] = $page;
 	}
+	if ( 'objectblocks' === $model ) {
+		$values         = bench_block_values( $translated );
+		$reads[ $case ] = static function () use ( $markup, $values ) {
+			$GLOBALS['bench_block_values'] = $values;
+			$html                          = do_blocks( $markup );
+			$GLOBALS['bench_block_values'] = array();
+			return $html;
+		};
+	}
 }
 
 if ( $multilingual ) {
@@ -1170,6 +1443,19 @@ if ( $multilingual ) {
 		$q = new WP_Query( bench_lang_args( $listing, $locale ) );
 		return bench_listing_translations( $q->posts );
 	};
+}
+
+if ( bench_is_object() ) {
+	// The listing with the join to the posts table that the other models with
+	// the index have: the plugin answers it from the index alone.
+	$reads['listing_join'] = static function () use ( $listing, $locale ) {
+		add_filter( 'tost_index_only_listing', '__return_false' );
+		$q = new WP_Query( bench_lang_args( $listing, $locale ) );
+		remove_filter( 'tost_index_only_listing', '__return_false' );
+		return $q;
+	};
+	// Translations whose original changed, in the whole site.
+	$reads['find_outdated'] = static fn() => tost_get_outdated( $locale, 'post', 100 );
 }
 
 if ( getenv( 'BENCH_CASES' ) ) {
@@ -1283,7 +1569,7 @@ function bench_read( $case, $fn, array $base, $runs, $cache ) {
 		foreach ( $wpdb->queries as $q ) {
 			$sql_time += $q[1];
 			// The main query: WP_Query's ID query, or the GROUP BY of the counts.
-			if ( null === $main && preg_match( '/^\s*SELECT\s+(SQL_CALC_FOUND_ROWS\s+)?(DISTINCT\s+)?\S*posts\.ID\s+FROM|GROUP BY/i', $q[0] ) ) {
+			if ( null === $main && preg_match( '/^\s*SELECT\s+(SQL_CALC_FOUND_ROWS\s+)?(DISTINCT\s+)?(\S*posts\.ID|tost_l\.post_id AS ID)\s+FROM|GROUP BY/i', $q[0] ) ) {
 				$main = $q;
 			}
 		}
@@ -1333,7 +1619,7 @@ $shared  = array();
 if ( $multilingual ) {
 	$candidates = $wpdb->get_col( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_type = 'post' AND post_status = 'publish' AND ID >= %d ORDER BY ID LIMIT %d", $n_posts / 2, $runs * 20 ) );
 	foreach ( $candidates as $id ) {
-		if ( bench_post_language( $id ) === $default && ! isset( bench_translations( $id )[ $last ] ) ) {
+		if ( bench_post_language( $id ) === $default && ! isset( bench_translations_data( $id )[ $last ] ) ) {
 			$sources[] = (int) $id;
 		}
 		if ( count( $sources ) >= $runs ) {
@@ -1341,7 +1627,7 @@ if ( $multilingual ) {
 		}
 	}
 	foreach ( $candidates as $id ) {
-		if ( count( $shared ) < $runs && bench_post_language( $id ) === $default && 3 === count( bench_translations( $id ) ) ) {
+		if ( count( $shared ) < $runs && bench_post_language( $id ) === $default && 3 === count( bench_translations_data( $id ) ) ) {
 			$shared[] = (int) $id;
 		}
 	}
@@ -1355,6 +1641,16 @@ $writes = array(
 if ( $multilingual ) {
 	$writes['create_translation'] = static fn( $source ) => bench_create_translation( $source, $last );
 	$writes['update_shared']      = static fn( $source ) => bench_update_shared( $source );
+	// The write of the translation alone, in the models where the post itself
+	// does not change: no save of the post, so no hooks and no modified date.
+	if ( in_array( $model, array( 'json', 'jsonindex', 'object', 'objectblocks' ), true ) ) {
+		$writes['create_translation_no_save'] = static function ( $source ) use ( $last ) {
+			$GLOBALS['bench_no_save'] = true;
+			$result                   = bench_create_translation( $source, $last );
+			$GLOBALS['bench_no_save'] = false;
+			return $result;
+		};
+	}
 }
 
 foreach ( $writes as $case => $fn ) {
@@ -1425,17 +1721,15 @@ if ( $multilingual ) {
 	}
 
 	$load = static function () use ( $ids, $locale ) {
-		$q = new WP_Query(
-			bench_all_args(
-				array(
-					'post_type'      => 'post',
-					'post_status'    => 'any',
-					'post__in'       => $ids,
-					'posts_per_page' => 10,
-					'no_found_rows'  => true,
-				)
-			)
+		$args = array(
+			'post_type'      => 'post',
+			'post_status'    => 'any',
+			'post__in'       => $ids,
+			'posts_per_page' => 10,
+			'no_found_rows'  => true,
 		);
+		// The object models load the translated fields of the ten posts with the query.
+		$q = new WP_Query( bench_is_object() ? bench_lang_args( $args, $locale ) : bench_all_args( $args ) );
 		foreach ( $q->posts as $post ) {
 			bench_texts( $post, $locale );
 		}
@@ -1448,7 +1742,18 @@ if ( $multilingual ) {
 
 	$bytes = 0;
 	foreach ( $load()->posts as $post ) {
+		if ( 'wpglobus' === $model ) {
+			// The plugin leaves one language in the post, but every language was read.
+			$raw                = bench_wpglobus_raw( $post->ID );
+			$post->post_title   = $raw->post_title;
+			$post->post_content = $raw->post_content;
+		}
 		$bytes += strlen( serialize( $post->to_array() ) ) + strlen( serialize( get_post_meta( $post->ID ) ) );
+		if ( bench_is_object() ) {
+			// The post has the translated fields in place of the original ones, but
+			// both were read. In `objectblocks` the blocks are read next to the post.
+			$bytes += strlen( serialize( 'object' === $model ? get_post( $post->ID )->post_content : tost_get_values( 'post', array( $post->ID ), $locale ) ) );
+		}
 	}
 	bench_read( 'load_long_posts', $load, $base + array( 'bytes' => $bytes ), $runs, $cache );
 

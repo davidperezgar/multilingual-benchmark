@@ -7,7 +7,7 @@
  * With more than one file, each cell is the lowest time of the passes: what else
  * runs on a machine can only add time.
  *
- * @package Lang
+ * @package Multilingual
  */
 
 // phpcs:disable -- Command-line tool, not loaded by WordPress.
@@ -25,7 +25,7 @@ foreach ( array_slice( $argv, 1 ) as $file ) {
 
 $titles = array(
 	'mono'        => 'Monolingual',
-	'lang'        => 'Lang (column)',
+	'lang'        => 'Column',
 	'taxonomy'    => 'Taxonomy',
 	'table'       => 'Custom table',
 	'postmeta'    => 'Post meta',

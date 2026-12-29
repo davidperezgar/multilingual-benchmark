@@ -72,7 +72,7 @@
  * WordPress install without any of the plugins of the models active; its tables, options and users are
  * copied.
  *
- * @package Lang
+ * @package Multilingual
  */
 
 // phpcs:disable -- Command-line tool, not loaded by WordPress.

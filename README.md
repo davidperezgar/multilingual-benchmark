@@ -1,11 +1,53 @@
-# Lang benchmark
+# Multilingual benchmark
 
-Measures multilingual content models in WordPress, against a monolingual site and fifteen other ways a plugin can store languages, on the same content. Results and conclusions: [docs/benchmark.md](https://github.com/davidperezgar/lang/blob/main/docs/benchmark.md) in the Lang repository, also copied in [RESULTS.md](RESULTS.md). The post meta and one-post models were added later: [RESULTS-2026-12-21.md](RESULTS-2026-12-21.md) compares those six. Six more one-post models (inline markers, post meta, JSON columns, and post meta with block variants, the last two also with an index table) are in [RESULTS-2026-12-23.md](RESULTS-2026-12-23.md). The qTrad plugin was added after that: [RESULTS-2026-12-23-qtrad.md](RESULTS-2026-12-23-qtrad.md). WPGlobus too, on another machine (MySQL): [RESULTS-2026-12-23-wpglobus.md](RESULTS-2026-12-23-wpglobus.md). The object models, with the translated fields as rows of their own table, are in [RESULTS-2026-12-24-object.md](RESULTS-2026-12-24-object.md), with every model run again on MySQL 8. The current version of the Multilingual plugin was added last, and every model was measured again on one machine: [RESULTS-2026-12-28.md](RESULTS-2026-12-28.md). All of it was then repeated, in several passes and with the current versions of the plugins: **[RESULTS-FINAL.md](RESULTS-FINAL.md) is the file to compare models with**. The times of the others come from different machines or versions.
+Measures how WordPress performs with multilingual content, stored in sixteen different ways, against a monolingual site with the same content. It was made to choose the model of the [Multilingual](https://github.com/davidperezgar/multilingual) plugin.
+
+## Results
+
+At 500,000 language versions in 5 languages, without a persistent object cache. Milliseconds, except the size:
+
+| | List, with total | List, no total | Search | Find by slug | Add a translation | Render 30 translated blocks | Database (MB) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| One post per language: column | 41 | 4.3 | 1,972 | 0.9 | 9.0 | 1.6 | 801 |
+| One post per language: taxonomy | 164 | 166 | 461 | 1.9 | 163 | 1.9 | 797 |
+| **One post: meta + block bindings + index** | 138 | 4.1 | 2,403 | 3.0 | 13.3 | 8.5 | 691 |
+| One post: meta + blocks + index | 129 | 2.6 | 446 | 2.0 | 7.5 | 2.7 | 651 |
+| One post: translation rows + index | 39 | 3.4 | 1,846 | 2.6 | 8.2 | 1.9 | 805 |
+| One post: qTrad | 117 | 32 | 982 | 3.7 | 9.7 | 2.0 | 613 |
+
+In bold, the model of the Multilingual plugin. Not every search does the same work: see the notes in the detail.
+
+- **An index with the language decides the lists.** The column and the translation rows answer them from one index, in about 40 ms. Without an index, one post with its translations in post meta takes over a second.
+- **One post for every language makes shared changes cheap**, such as adding an image: 28–44 queries for 3 languages, against 72–78 with one post per language. In exchange, most of these models load every language with the post.
+- **Languages as terms make writes slow**, over 160 ms, because of the term recount.
+- **With a warm Redis cache the model hardly matters for lists**: 0.6–3.1 ms in all of them.
+- **Meta + block bindings + index** is not the fastest. Its lists take about the same as the other models that join an index table. Its slowest points are the search, the default language and the rendering of the blocks.
+
+**[All the models, every case and how it was measured: RESULTS-FINAL.md](RESULTS-FINAL.md)**
+
+<details>
+<summary>Earlier results</summary>
+
+They come from different machines or versions, so do not compare their times with each other.
+
+- [RESULTS.md](RESULTS.md): column, taxonomy and custom table.
+- [RESULTS-2026-12-21.md](RESULTS-2026-12-21.md): adds post meta and one post with blocks.
+- [RESULTS-2026-12-23.md](RESULTS-2026-12-23.md): six more one-post models, with markers, post meta, JSON columns and block variants.
+- [RESULTS-2026-12-23-qtrad.md](RESULTS-2026-12-23-qtrad.md): qTrad.
+- [RESULTS-2026-12-23-wpglobus.md](RESULTS-2026-12-23-wpglobus.md): WPGlobus, on MySQL.
+- [RESULTS-2026-12-24-object.md](RESULTS-2026-12-24-object.md): translation rows, with every model on MySQL 8.
+- [RESULTS-2026-12-28.md](RESULTS-2026-12-28.md): every model on one machine, before the last changes in the plugins.
+
+</details>
+
+## Models
+
+`lang` is the first version of the Multilingual plugin, which was called Lang and had one post per language. Its model, folder and database keep that name.
 
 | Model | Language of a post | Translation group | Plugin |
 |---|---|---|---|
 | `mono` | none (baseline) | none | none |
-| `lang` | `wp_posts.post_locale` column, index `(post_type, post_status, post_locale, post_date, ID)` | `wp_translation_group` term | Lang, the first version of Multilingual (commit `8b96220`) |
+| `lang` | `wp_posts.post_locale` column, index `(post_type, post_status, post_locale, post_date, ID)` | `wp_translation_group` term | Multilingual, first version (commit [`8b96220`](https://github.com/davidperezgar/multilingual/commit/8b96220)) |
 | `taxonomy` | `wp_language` term on every post | `wp_translation_group` term | written in `run.php` |
 | `table` | row in a separate `wp_translations` table (`element_type`, `element_id`, `group_id`, `locale`) | `group_id` in that table | written in `run.php` |
 | `postmeta` | `_post_locale` meta row on every post | `wp_translation_group` term | written in `run.php` |
@@ -22,12 +64,12 @@ Measures multilingual content models in WordPress, against a monolingual site an
 | `object` | source in the core fields; one row per translated field in `wp_content_translations`, with the digest of the original it was made from; the digest of every original field in `wp_translatable_content`; the `wp_post_locales` table | none, there is one post | [Translation Object Storage Tables](https://github.com/sareiodata/translation-object-storage-tables), experimental |
 | `objectblocks` | `object`, with one translated field per block of the content and not one for the whole content | none, there is one post | Translation Object Storage Tables |
 
-The models other than Lang, Multilingual, qTrad, WPGlobus and the object models are written in `run.php` the way a careful plugin would: translations of a listing loaded with a fixed number of queries, and object cache where it is cheap to add.
+The models other than the two of Multilingual, qTrad, WPGlobus and the object models are written in `run.php` the way a careful plugin would: translations of a listing loaded with a fixed number of queries, and object cache where it is cheap to add.
 
 ## Requirements
 
 - MySQL 8 or MariaDB 10.6+, PHP 8.1+ with mysqli, WP-CLI.
-- A fresh WordPress install whose `wp-config.php` reads the database name from the environment, so one install runs against every generated database. Lang must be in `wp-content/plugins/lang`, Multilingual in `wp-content/plugins/multilingual`, qTrad in `wp-content/plugins/qtrad`, WPGlobus in `wp-content/plugins/wpglobus` and [Translation Object Storage Tables](https://github.com/sareiodata/translation-object-storage-tables) in `wp-content/plugins/translation-object-storage-tables`, but none of them active in the source database:
+- A fresh WordPress install whose `wp-config.php` reads the database name from the environment, so one install runs against every generated database. The first version of Multilingual must be in `wp-content/plugins/lang`, the current one in `wp-content/plugins/multilingual`, qTrad in `wp-content/plugins/qtrad`, WPGlobus in `wp-content/plugins/wpglobus` and [Translation Object Storage Tables](https://github.com/sareiodata/translation-object-storage-tables) in `wp-content/plugins/translation-object-storage-tables`, but none of them active in the source database:
 
   ```php
   define( 'DB_NAME', getenv( 'BENCH_DB' ) ?: 'benchsrc' );
@@ -75,4 +117,4 @@ With `BENCH_CACHE=none` the object cache is flushed before every run, as on a si
 
 ## License
 
-GPL-2.0-or-later, like Lang.
+GPL-2.0-or-later, like Multilingual.

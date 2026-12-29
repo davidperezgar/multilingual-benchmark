@@ -98,7 +98,7 @@ Milliseconds, at 500,000 language versions in 5 languages, without a persistent 
 
 Cloud container with 4 vCPU (Intel Xeon, 2.10 GHz) and 15 GB RAM. Nothing else running, one database after another. MariaDB 10.11.14 with a 6 GB buffer pool, WordPress 7.2, PHP 8.3.6, Redis 7.0.15.
 
-Plugins: Lang (the column model) at commit `8b96220`, Multilingual at commit `4cd2d10`, qTrad 1.14.8, WPGlobus 3.0.10, Translation Object Storage Tables at commit `7cc7577`.
+Plugins: Multilingual at commit `4cd2d10`, and its first version, then called Lang (the column model), at commit `8b96220`, qTrad 1.14.8, WPGlobus 3.0.10, Translation Object Storage Tables at commit `7cc7577`.
 
 Raw results, with every pass: [results/final.jsonl](results/final.jsonl). `report.php` keeps the lowest time of each case.
 
@@ -108,7 +108,7 @@ Time and number of queries. In the headings, "posts" are language versions.
 
 #### 100,000 posts, no persistent object cache
 
-| Case | Monolingual | Lang (column) | Taxonomy | Custom table | Post meta | One post: blocks | One post: inline | One post: meta | One post: JSON | One post: JSON + index | One post: meta + blocks | One post: meta + blocks + index | qTrad (one post) | One post: meta + block bindings + index | WPGlobus (one post) | One post: translation rows + index | One post: translation rows by block + index |
+| Case | Monolingual | Column | Taxonomy | Custom table | Post meta | One post: blocks | One post: inline | One post: meta | One post: JSON | One post: JSON + index | One post: meta + blocks | One post: meta + blocks + index | qTrad (one post) | One post: meta + block bindings + index | WPGlobus (one post) | One post: translation rows + index | One post: translation rows by block + index |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | `listing_all_languages` | 35.0 ms / 6q | 36.2 ms / 8q | 34.7 ms / 6q | 34.3 ms / 6q | 34.9 ms / 6q | 14.2 ms / 6q | 13.8 ms / 6q | 13.7 ms / 6q | 13.2 ms / 6q | 13.3 ms / 6q | 13.9 ms / 6q | 13.8 ms / 6q | 14.2 ms / 7q | 14.8 ms / 7q | 13.9 ms / 6q | 14.3 ms / 7q | 13.9 ms / 7q |
 | `listing` | 34.8 ms / 6q | 11.6 ms / 8q | 37.3 ms / 8q | 188.4 ms / 6q | 430.2 ms / 6q | 43.2 ms / 8q | 317.7 ms / 6q | 243.4 ms / 6q | 38.6 ms / 6q | 30.6 ms / 6q | 191.1 ms / 6q | 30.9 ms / 6q | 24.5 ms / 7q | 31.9 ms / 7q | 13.8 ms / 6q | 10.8 ms / 8q | 10.6 ms / 8q |
@@ -135,7 +135,7 @@ Time and number of queries. In the headings, "posts" are language versions.
 
 #### 100,000 posts, Redis (warm)
 
-| Case | Monolingual | Lang (column) | Taxonomy | Custom table | Post meta | One post: blocks | One post: inline | One post: meta | One post: JSON | One post: JSON + index | One post: meta + blocks | One post: meta + blocks + index | qTrad (one post) | One post: meta + block bindings + index | WPGlobus (one post) | One post: translation rows + index | One post: translation rows by block + index |
+| Case | Monolingual | Column | Taxonomy | Custom table | Post meta | One post: blocks | One post: inline | One post: meta | One post: JSON | One post: JSON + index | One post: meta + blocks | One post: meta + blocks + index | qTrad (one post) | One post: meta + block bindings + index | WPGlobus (one post) | One post: translation rows + index | One post: translation rows by block + index |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | `listing_all_languages` | 0.7 ms / 0q | 1.3 ms / 0q | 0.9 ms / 0q | 0.7 ms / 0q | 0.7 ms / 0q | 0.8 ms / 0q | 0.7 ms / 0q | 0.7 ms / 0q | 0.7 ms / 0q | 0.8 ms / 0q | 0.7 ms / 0q | 0.7 ms / 0q | 0.7 ms / 0q | 0.8 ms / 0q | 0.8 ms / 0q | 0.7 ms / 0q | 0.7 ms / 0q |
 | `listing` | 0.6 ms / 0q | 1.8 ms / 0q | 1.0 ms / 0q | 0.8 ms / 0q | 0.8 ms / 0q | 1.0 ms / 0q | 0.7 ms / 0q | 0.8 ms / 0q | 0.9 ms / 0q | 0.7 ms / 0q | 0.8 ms / 0q | 0.7 ms / 0q | 0.8 ms / 0q | 0.9 ms / 0q | 0.8 ms / 0q | 1.2 ms / 0q | 1.2 ms / 0q |
@@ -162,7 +162,7 @@ Time and number of queries. In the headings, "posts" are language versions.
 
 #### 500,000 posts, no persistent object cache
 
-| Case | Monolingual | Lang (column) | Taxonomy | Custom table | Post meta | One post: blocks | One post: inline | One post: meta | One post: JSON | One post: JSON + index | One post: meta + blocks | One post: meta + blocks + index | qTrad (one post) | One post: meta + block bindings + index | WPGlobus (one post) | One post: translation rows + index | One post: translation rows by block + index |
+| Case | Monolingual | Column | Taxonomy | Custom table | Post meta | One post: blocks | One post: inline | One post: meta | One post: JSON | One post: JSON + index | One post: meta + blocks | One post: meta + blocks + index | qTrad (one post) | One post: meta + block bindings + index | WPGlobus (one post) | One post: translation rows + index | One post: translation rows by block + index |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | `listing_all_languages` | 156.8 ms / 6q | 158.2 ms / 8q | 157.0 ms / 6q | 162.3 ms / 6q | 158.4 ms / 6q | 56.5 ms / 6q | 55.9 ms / 6q | 56.1 ms / 6q | 56.7 ms / 6q | 57.0 ms / 6q | 56.6 ms / 6q | 56.3 ms / 6q | 57.1 ms / 7q | 56.8 ms / 7q | 56.6 ms / 6q | 56.5 ms / 7q | 55.9 ms / 7q |
 | `listing` | 154.5 ms / 6q | 40.7 ms / 8q | 164.4 ms / 8q | 1,117.6 ms / 6q | 2,273.0 ms / 6q | 206.3 ms / 8q | 1,551.2 ms / 6q | 1,245.2 ms / 6q | 171.4 ms / 6q | 136.3 ms / 6q | 1,002.2 ms / 6q | 129.4 ms / 6q | 117.2 ms / 7q | 137.7 ms / 7q | 56.1 ms / 6q | 39.1 ms / 8q | 38.1 ms / 8q |
@@ -189,7 +189,7 @@ Time and number of queries. In the headings, "posts" are language versions.
 
 #### 500,000 posts, Redis (warm)
 
-| Case | Monolingual | Lang (column) | Taxonomy | Custom table | Post meta | One post: blocks | One post: inline | One post: meta | One post: JSON | One post: JSON + index | One post: meta + blocks | One post: meta + blocks + index | qTrad (one post) | One post: meta + block bindings + index | WPGlobus (one post) | One post: translation rows + index | One post: translation rows by block + index |
+| Case | Monolingual | Column | Taxonomy | Custom table | Post meta | One post: blocks | One post: inline | One post: meta | One post: JSON | One post: JSON + index | One post: meta + blocks | One post: meta + blocks + index | qTrad (one post) | One post: meta + block bindings + index | WPGlobus (one post) | One post: translation rows + index | One post: translation rows by block + index |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | `listing_all_languages` | 0.7 ms / 0q | 1.4 ms / 0q | 0.9 ms / 0q | 0.7 ms / 0q | 0.9 ms / 0q | 0.8 ms / 0q | 0.7 ms / 0q | 0.7 ms / 0q | 0.9 ms / 0q | 0.7 ms / 0q | 0.7 ms / 0q | 0.6 ms / 0q | 0.9 ms / 0q | 0.7 ms / 0q | 1.0 ms / 0q | 0.7 ms / 0q | 0.8 ms / 0q |
 | `listing` | 0.7 ms / 0q | 1.7 ms / 0q | 1.1 ms / 0q | 0.7 ms / 0q | 0.9 ms / 0q | 1.0 ms / 0q | 0.8 ms / 0q | 0.8 ms / 0q | 0.9 ms / 0q | 0.7 ms / 0q | 0.7 ms / 0q | 0.8 ms / 0q | 1.1 ms / 0q | 0.8 ms / 0q | 1.1 ms / 0q | 1.2 ms / 0q | 1.2 ms / 0q |

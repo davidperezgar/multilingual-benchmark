@@ -22,7 +22,7 @@
  *
  * Every line written to BENCH_OUT is one measurement, as JSON.
  *
- * @package Lang
+ * @package Multilingual
  */
 
 // phpcs:disable -- Benchmark script, not loaded by the plugin.

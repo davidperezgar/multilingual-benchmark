@@ -29,7 +29,7 @@ $titles = array(
 	'hybrid'      => 'One post: meta + blocks',
 	'hybridindex' => 'One post: meta + blocks + index',
 	'qtrad'       => 'qTrad (one post)',
-	'multilingual' => 'Multilingual (one post)',
+	'multilingual' => 'One post: meta + block bindings + index',
 );
 // Only the models in the results.
 $run = array();
